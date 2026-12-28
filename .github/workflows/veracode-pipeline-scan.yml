@@ -58,9 +58,16 @@ jobs:
           vid: ${{ secrets.VERACODE_API_ID }}
           vkey: ${{ secrets.VERACODE_API_KEY }}
           file: ${{ steps.detect.outputs.artifact_path }}
-          json_output: ${{ inputs.json_output }}
+          json_output: true
           verbose: ${{ inputs.verbose }}
           json_output_file: ${{ inputs.output_file }}
           veracode_policy_name: ${{ inputs.veracode_policy_name }}
           fail_build: ${{ inputs.fail_build }}
          
+      - name: Upload Veracode results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veracode-pipeline-scan-results
+          path: ${{ inputs.output_file }}
+          if-no-files-found: warn

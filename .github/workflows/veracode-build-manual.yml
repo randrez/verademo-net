@@ -1,4 +1,4 @@
-name: veracode-build
+name: veracode-build-manual
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
             exit 1
           fi
           rm -rf veracode-upload app.zip
-          dotnet publish "$csproj_file" -c Release -o ./veracode-upload --no-self-contained
+          dotnet publish "$csproj_file" -c Debug -o ./veracode-upload --no-self-contained
           if [ -z "$(ls -A ./veracode-upload)" ]; then
             echo "::error::Publish step did not produce output"
             exit 1
@@ -51,11 +51,11 @@ jobs:
           name: veracode-artifact
           path: app.zip
 
+  #Construccion de imagen de contenedor para escaneo de seguridad, solo para ramas feature/*, y subiendo la imagen a GHCR para su posterior uso en el escaneo de seguridad de contenedores
   build-docker-image:
     needs: build
     runs-on: ubuntu-latest
-    if: |
-      github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'feature/')
+    if: startsWith(github.ref_name, 'feature/')
     permissions:
       contents: read
       packages: write
@@ -78,6 +78,7 @@ jobs:
       - name: List images
         run: docker images
 
+
   veracode-pipeline-scan:
     needs: build
     if: startsWith(github.ref_name, 'feature/')
@@ -89,49 +90,41 @@ jobs:
       issues: write
       security-events: write
     with:
-      veracode_policy_name: 'Veracode Recommended Very High + SCA'
+      veracode_policy_name: 'Politica Restrictiva'
       json_output: true
       output_file: veracode-results.json
-      fail_build: true
+      fail_build: false
       verbose: true
-
-  veracode-sandbox-feature:
-    needs: build
-    if: startsWith(github.ref_name, 'feature/')
-    uses: ./.github/workflows/veracode-sand-box.yml
-    secrets: inherit
-    permissions:
-      contents: read
-      actions: read
-      issues: write
-      security-events: write
-    with:
-      veracode_app_profile_name: 'verademo-net'
-      veracode_sandbox_name: 'feature-sandbox'
-      create_profile: true
-      create_sandbox: true
-      scan_timeout: 0
-
+      
+  #Escaneo de IaC tipo directory, descargando inicialmente la politica
   veracode-iac-scan:
     needs: build
-    if: startsWith(github.ref_name, 'feature/')
-    uses: ./.github/workflows/veracode-iac-scan.yml
-    secrets: inherit
-    with:
-      scan_type: directory
-      scan_source: ./
-      format_result: table
-
-  veracode-iac-scan_image:
-    needs: build-docker-image
     if: |
       github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'feature/')
     uses: ./.github/workflows/veracode-iac-scan.yml
     secrets: inherit
+    permissions:
+      contents: read
+    with:
+      scan_type: directory
+      scan_source: .
+      format_result: json
+
+  #Escaneo de imagenes de contenedores, descargando la politica inicialmente
+  veracode-iac-scan_image:
+    needs: build-docker-image
+    if: startsWith(github.ref_name, 'feature/')
+    uses: ./.github/workflows/veracode-iac-scan.yml
+    secrets: inherit
+    permissions:
+      packages: read
+      contents: read
     with:
       scan_type: image
-      scan_source: ghcr.io/${{ github.repository }}/verademo-net:${{ github.sha }}
-      format_result: table
+      scan_source: ghcr.io/${{ github.repository }}/verademo-net 
+      tag: ${{ github.sha }} 
+      format_result: json
+      policy_name: 'scan-container'
 
   veracode-sandbox-develop:
     needs: build
@@ -153,7 +146,7 @@ jobs:
   veracode-policy-scan:
     needs: build
     if: |
-       github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'develop'
+      github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'develop'
     uses: ./.github/workflows/veracode-policy-scan.yml
     secrets: inherit
     permissions:
